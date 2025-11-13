@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DotRush</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <canvas id="gameCanvas"></canvas>
+
+      <div id="hud" class="hud hidden">
+        <div class="hud__stat">
+          <span class="label">Счёт</span>
+          <span id="scoreDisplay" class="value">0</span>
+        </div>
+        <div class="hud__stat">
+          <span class="label">Время</span>
+          <span id="timeDisplay" class="value">30.0</span>
+        </div>
+        <button id="rewardBtn" class="btn btn--reward" type="button">
+          +10 сек
+        </button>
+      </div>
+
+      <div id="flash" class="flash hidden"></div>
+
+      <section id="menu" class="screen screen--active">
+        <div class="logo">DotRush</div>
+        <p class="tagline">Нажимай на круг. Попадание — +1, промах — −1 сек.</p>
+        <div class="buttons">
+          <button id="playBtn" class="btn btn--primary" type="button">
+            Играть
+          </button>
+          <button id="loginBtn" class="btn" type="button">Войти</button>
+          <button id="rewardInfoBtn" class="btn" type="button">
+            +10 секунд (Reward)
+          </button>
+          <button id="leaderboardBtn" class="btn" type="button">
+            Таблица лидеров
+          </button>
+        </div>
+        <div class="record">Личный рекорд: <span id="bestDisplay">0</span></div>
+      </section>
+
+      <section id="results" class="screen hidden">
+        <div class="logo logo--small">DotRush</div>
+        <div class="results__score">Счёт: <span id="finalScore">0</span></div>
+        <div class="results__record">Рекорд: <span id="finalBest">0</span></div>
+        <div class="buttons">
+          <button id="restartBtn" class="btn btn--primary" type="button">
+            Играть снова
+          </button>
+          <button id="resultsLeaderboardBtn" class="btn" type="button">
+            Таблица лидеров
+          </button>
+          <button id="toMenuBtn" class="btn" type="button">В меню</button>
+        </div>
+      </section>
+
+      <section id="leaderboard" class="leaderboard hidden">
+        <div class="leaderboard__panel">
+          <header>
+            <h2>Топ DotRush</h2>
+            <button id="closeLeaderboard" class="btn btn--ghost" type="button">
+              ✕
+            </button>
+          </header>
+          <ol id="leaderboardList" class="leaderboard__list"></ol>
+          <p id="leaderboardStatus" class="leaderboard__status"></p>
+        </div>
+      </section>
+    </div>
+
+    <script src="/sdk.js"></script>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
