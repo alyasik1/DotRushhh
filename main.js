@@ -1,201 +1,20 @@
-const BASE_TIME = 30;
-const INITIAL_RADIUS = 90;
-const MIN_RADIUS = 28;
-const RADIUS_SHRINK_MIN = 0.03;
-const RADIUS_SHRINK_MAX = 0.05;
-const LEADERBOARD_ID = "dotrush_best";
+const GRAVITY = 900;
+const BASE_FORWARD_SPEED = 220;
+const BASE_WATER_DRAG = 1.8;
+const MIN_SCALE = 0.25;
+const MAX_SCALE = 1;
+const INFLATE_RATE = 1.65;
+const DEFLATE_RATE = 2.1;
 
-class SoundBoard {
-  constructor() {
-    this.ctx = null;
-    this.muted = false;
-  }
-
-  ensureContext() {
-    if (!this.ctx && typeof window !== "undefined") {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
-      }
-    }
-  }
-
-  play(freq, duration = 0.12, type = "sine", gainValue = 0.15) {
-    if (this.muted) return;
-    this.ensureContext();
-    if (!this.ctx) return;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.value = gainValue;
-    osc.connect(gain).connect(this.ctx.destination);
-    osc.start();
-    osc.stop(this.ctx.currentTime + duration);
-  }
-
-  hit() {
-    this.play(900, 0.08, "triangle", 0.2);
-  }
-
-  miss() {
-    this.play(180, 0.2, "sawtooth", 0.12);
-  }
-
-  end() {
-    this.play(420, 0.4, "square", 0.08);
-  }
-}
-
-class StorageManager {
-  constructor() {
-    this.best = Number(localStorage.getItem("dotrush_best")) || 0;
-  }
-
-  updateBest(score) {
-    if (score > this.best) {
-      this.best = score;
-      localStorage.setItem("dotrush_best", String(score));
-    }
-  }
-}
-
-class YaIntegration {
-  constructor(storage) {
-    this.storage = storage;
-    this.sdk = null;
-    this.player = null;
-    this.isAuthorized = false;
-    this.cachedEntries = [];
-  }
-
-  async init(game) {
-    if (typeof YaGames === "undefined") return;
-    try {
-      this.sdk = await YaGames.init();
-      this.attachGameApiListeners(game);
-      await this.fetchPlayer();
-    } catch (err) {
-      console.warn("YaGames init failed", err);
-    }
-  }
-
-  attachGameApiListeners(game) {
-    if (!this.sdk || !this.sdk.events) return;
-    this.sdk.events.on("game_api_pause", () => game.setPaused(true));
-    this.sdk.events.on("game_api_resume", () => game.setPaused(false));
-  }
-
-    async fetchPlayer() {
-      if (!this.sdk) return;
-      try {
-        this.player = await this.sdk.getPlayer({ scopes: false });
-        const mode = this.player && typeof this.player.getMode === "function" ? this.player.getMode() : "lite";
-        this.isAuthorized = mode !== "lite";
-        const data = await this.player.getData(["best"], { shared: true });
-        if (data && typeof data.best === "number") {
-          if (data.best > this.storage.best) {
-            this.storage.updateBest(data.best);
-          } else if (data.best < this.storage.best) {
-          await this.player.setData({ best: this.storage.best }, true);
-        }
-      }
-    } catch (err) {
-      console.warn("Player init failed", err);
-    }
-  }
-
-    async auth() {
-      if (!this.sdk) return false;
-      try {
-        this.player = await this.sdk.auth.openAuthDialog();
-        await this.fetchPlayer();
-        this.isAuthorized = true;
-      return true;
-    } catch (err) {
-      console.warn("Auth failed", err);
-      return false;
-    }
-  }
-
-  async submitScore(score) {
-    if (!this.sdk || !this.isAuthorized) return;
-    try {
-      await this.sdk.leaderboards.setScore(LEADERBOARD_ID, score);
-    } catch (err) {
-      console.warn("Leaderboard submit error", err);
-    }
-  }
-
-  async fetchLeaderboard() {
-    if (!this.sdk) return [];
-    try {
-      const { entries } = await this.sdk.leaderboards.getEntries(LEADERBOARD_ID, {
-        quantityTop: 10,
-        quantityAround: 0,
-      });
-      this.cachedEntries = entries || [];
-      return this.cachedEntries;
-    } catch (err) {
-      console.warn("Leaderboard fetch error", err);
-      return [];
-    }
-  }
-
-  async showFullscreen() {
-    if (!this.sdk || !this.sdk.adv) return;
-    try {
-      await this.sdk.adv.showFullscreenAdv({
-        callbacks: {
-          onError: (err) => console.warn("Fullscreen adv error", err),
-        },
-      });
-    } catch (err) {
-      console.warn("Fullscreen adv failed", err);
-    }
-  }
-
-  async showRewarded(onReward) {
-    if (!this.sdk || !this.sdk.adv) {
-      onReward();
-      return;
-    }
-    try {
-      await this.sdk.adv.showRewardedVideo({
-        callbacks: {
-          onRewarded: () => onReward(),
-          onError: (err) => console.warn("Rewarded error", err),
-        },
-      });
-    } catch (err) {
-      console.warn("Rewarded failed", err);
-      onReward();
-    }
-  }
-
-  async syncBest(best) {
-    this.storage.updateBest(best);
-    if (this.player) {
-      try {
-        await this.player.setData({ best }, true);
-      } catch (err) {
-        console.warn("Failed to sync best", err);
-      }
-    }
-  }
-}
-
-class DotRushGame {
+class PufferGame {
   constructor() {
     this.canvas = document.getElementById("gameCanvas");
     this.ctx = this.canvas.getContext("2d");
+
     this.hud = document.getElementById("hud");
-    this.flashEl = document.getElementById("flash");
     this.menuScreen = document.getElementById("menu");
     this.resultScreen = document.getElementById("results");
     this.leaderboardScreen = document.getElementById("leaderboard");
-    this.leaderboardList = document.getElementById("leaderboardList");
-    this.leaderboardStatus = document.getElementById("leaderboardStatus");
 
     this.scoreDisplay = document.getElementById("scoreDisplay");
     this.timeDisplay = document.getElementById("timeDisplay");
@@ -205,297 +24,224 @@ class DotRushGame {
 
     this.playBtn = document.getElementById("playBtn");
     this.restartBtn = document.getElementById("restartBtn");
+    this.toMenuBtn = document.getElementById("toMenuBtn");
     this.rewardBtn = document.getElementById("rewardBtn");
     this.rewardInfoBtn = document.getElementById("rewardInfoBtn");
     this.loginBtn = document.getElementById("loginBtn");
     this.leaderboardBtn = document.getElementById("leaderboardBtn");
     this.resultsLeaderboardBtn = document.getElementById("resultsLeaderboardBtn");
     this.closeLeaderboardBtn = document.getElementById("closeLeaderboard");
-    this.toMenuBtn = document.getElementById("toMenuBtn");
+    this.leaderboardStatus = document.getElementById("leaderboardStatus");
+    this.leaderboardList = document.getElementById("leaderboardList");
 
-    this.circle = { x: 0, y: 0, radius: INITIAL_RADIUS };
-    this.score = 0;
-    this.remainingTime = BASE_TIME;
-    this.best = 0;
     this.state = "menu";
-    this.paused = false;
-    this.rewardUsed = false;
-    this.hitPulse = 0;
-    this.targetPulseTime = 0;
-
-    this.storage = new StorageManager();
-    this.best = this.storage.best;
+    this.best = Number(localStorage.getItem("dotrush_puffer_best")) || 0;
     this.bestDisplay.textContent = this.best;
-    this.sound = new SoundBoard();
-    this.ya = new YaIntegration(this.storage);
-    this.ya.init(this).then(() => {
-      this.best = this.storage.best;
-      this.bestDisplay.textContent = this.best;
-      this.updateAuthState();
-    });
+    this.isHolding = false;
 
     this.initEvents();
-    this.updateScoreTime();
     this.resize();
-    window.addEventListener("resize", () => this.resize());
-    requestAnimationFrame((time) => this.loop(time));
+    this.resetRun();
+    requestAnimationFrame((t) => this.loop(t));
   }
 
   initEvents() {
+    window.addEventListener("resize", () => this.resize());
     this.playBtn.addEventListener("click", () => this.startGame());
     this.restartBtn.addEventListener("click", () => this.startGame());
-    this.rewardBtn.addEventListener("click", () => this.handleReward());
-    this.rewardInfoBtn.addEventListener("click", () =>
-      alert("Во время раунда нажми кнопку '+10 сек', посмотри рекламу и получи дополнительное время.")
-    );
-    this.loginBtn.addEventListener("click", async () => {
-      const authed = await this.ya.auth();
-      if (authed) {
-        this.updateAuthState();
-      }
-    });
+    this.toMenuBtn.addEventListener("click", () => this.showMenu());
+
+    const holdStart = (e) => {
+      e.preventDefault();
+      this.isHolding = true;
+    };
+    const holdEnd = () => (this.isHolding = false);
+    this.canvas.addEventListener("pointerdown", holdStart);
+    window.addEventListener("pointerup", holdEnd);
+    window.addEventListener("pointercancel", holdEnd);
+    window.addEventListener("blur", holdEnd);
+
+    this.rewardBtn.style.display = "none";
+    this.rewardInfoBtn.style.display = "none";
+    this.loginBtn.style.display = "none";
+
     this.leaderboardBtn.addEventListener("click", () => this.showLeaderboard());
     this.resultsLeaderboardBtn.addEventListener("click", () => this.showLeaderboard());
     this.closeLeaderboardBtn.addEventListener("click", () => this.hideLeaderboard());
-    this.toMenuBtn.addEventListener("click", () => this.showMenu());
-    this.canvas.addEventListener("pointerdown", (e) => this.handlePointer(e));
-  }
-
-  setPaused(paused) {
-    this.paused = paused;
   }
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     this.canvas.width = rect.width;
     this.canvas.height = rect.height;
-    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.viewWidth = rect.width;
-    this.viewHeight = rect.height;
-    this.circle.x = Math.min(Math.max(this.circle.radius, this.circle.x), this.viewWidth - this.circle.radius);
-    this.circle.y = Math.min(Math.max(this.circle.radius, this.circle.y), this.viewHeight - this.circle.radius);
+  }
+
+  resetRun() {
+    const h = this.canvas.height || 720;
+    this.fish = {
+      x: 140,
+      y: h * 0.48,
+      vy: 0,
+      scale: 0.45,
+      baseRadius: 28,
+    };
+    this.score = 0;
+    this.distance = 0;
+    this.time = 0;
+    this.obstacles = [];
+    this.nextObstacleIn = 280;
   }
 
   startGame() {
+    this.resetRun();
     this.state = "playing";
-    this.score = 0;
-    this.remainingTime = BASE_TIME;
-    this.circle.radius = INITIAL_RADIUS;
-    this.rewardUsed = false;
-    this.updateRewardState();
-    this.hitPulse = 0;
-    this.targetPulseTime = 0;
-    this.spawnCircle();
-    this.showHud(true);
-    this.toggleScreen(this.menuScreen, false);
-    this.toggleScreen(this.resultScreen, false);
-    this.flashEl.classList.add("hidden");
-    this.lastTimestamp = performance.now();
-  }
-
-  endGame() {
-    if (this.state !== "playing") return;
-    this.state = "result";
-    this.showHud(false);
-    this.toggleScreen(this.menuScreen, false);
-    this.finalScore.textContent = this.score;
-    if (this.score > this.best) {
-      this.best = this.score;
-      this.bestDisplay.textContent = this.best;
-      this.storage.updateBest(this.best);
-      this.ya.syncBest(this.best);
-      this.ya.submitScore(this.best);
-    }
-    this.finalBest.textContent = this.best;
-    this.toggleScreen(this.resultScreen, true);
-    this.sound.end();
-    this.ya.showFullscreen();
-  }
-
-  showHud(show) {
-    this.hud.classList.toggle("hidden", !show);
-  }
-
-  toggleScreen(screen, show) {
-    screen.classList.toggle("hidden", !show);
-    screen.classList.toggle("screen--active", show);
-    if (screen === this.menuScreen && show) {
-      this.state = "menu";
-    }
+    this.hud.classList.remove("hidden");
+    this.menuScreen.classList.add("hidden");
+    this.resultScreen.classList.add("hidden");
+    this.lastTime = performance.now();
   }
 
   showMenu() {
-    this.toggleScreen(this.menuScreen, true);
-    this.toggleScreen(this.resultScreen, false);
-    this.showHud(false);
+    this.state = "menu";
+    this.hud.classList.add("hidden");
+    this.menuScreen.classList.remove("hidden");
+    this.resultScreen.classList.add("hidden");
   }
 
-  spawnCircle() {
-    const padding = this.circle.radius + 40;
-    const width = this.viewWidth || this.canvas.width;
-    const height = this.viewHeight || this.canvas.height;
-    const x = padding + Math.random() * (width - padding * 2);
-    const y = padding + Math.random() * (height - padding * 2);
-    this.circle.x = x;
-    this.circle.y = y;
-  }
-
-  handlePointer(event) {
-    if (this.state !== "playing" || this.paused) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-    const dx = x - this.circle.x;
-    const dy = y - this.circle.y;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-    if (dist <= this.circle.radius) {
-      this.onHit();
-    } else {
-      this.onMiss();
+  endGame() {
+    this.state = "result";
+    this.hud.classList.add("hidden");
+    this.resultScreen.classList.remove("hidden");
+    this.finalScore.textContent = this.score;
+    if (this.score > this.best) {
+      this.best = this.score;
+      localStorage.setItem("dotrush_puffer_best", String(this.best));
+      this.bestDisplay.textContent = this.best;
     }
+    this.finalBest.textContent = this.best;
   }
 
-  onHit() {
-    this.score += 1;
-    const shrinkFactor = 1 - (RADIUS_SHRINK_MIN + Math.random() * (RADIUS_SHRINK_MAX - RADIUS_SHRINK_MIN));
-    this.circle.radius = Math.max(MIN_RADIUS, this.circle.radius * shrinkFactor);
-    this.hitPulse = 1;
-    this.targetPulseTime = 0;
-    this.spawnCircle();
-    this.sound.hit();
-    this.updateScoreTime();
+  update(dt) {
+    this.time += dt;
+    const hold = this.isHolding ? 1 : 0;
+    const rate = hold ? INFLATE_RATE : -DEFLATE_RATE;
+    this.fish.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.fish.scale + rate * dt * (1 - this.fish.scale * 0.5)));
+
+    const size01 = (this.fish.scale - MIN_SCALE) / (MAX_SCALE - MIN_SCALE);
+    const buoyancy = 320 + size01 * 870;
+    const drag = BASE_WATER_DRAG + size01 * 2.7;
+    const inertia = 1 + size01 * 1.4;
+
+    const ay = (GRAVITY - buoyancy) / inertia - this.fish.vy * drag;
+    this.fish.vy += ay * dt;
+    this.fish.y += this.fish.vy * dt;
+
+    const r = this.fish.baseRadius * (0.7 + this.fish.scale * 1.2);
+    if (this.fish.y < r || this.fish.y > this.canvas.height - r) this.endGame();
+
+    this.spawnAndMoveObstacles(dt, size01);
+    this.checkCollision(r);
+
+    this.distance += BASE_FORWARD_SPEED * dt;
+    this.score = Math.floor(this.distance / 42);
+    this.scoreDisplay.textContent = String(this.score);
+    this.timeDisplay.textContent = `${this.fish.scale.toFixed(2)}x`;
   }
 
-  onMiss() {
-    this.remainingTime = Math.max(0, this.remainingTime - 1);
-    this.flash();
-    this.sound.miss();
-    this.updateScoreTime();
-    if (this.remainingTime <= 0) {
-      this.endGame();
+  spawnAndMoveObstacles(dt, size01) {
+    this.nextObstacleIn -= BASE_FORWARD_SPEED * dt;
+    if (this.nextObstacleIn <= 0) {
+      const h = this.canvas.height;
+      const baseGap = 180;
+      const minGap = 108;
+      const gap = Math.max(minGap, baseGap - this.score * 0.7);
+      const gapY = 90 + Math.random() * (h - 180);
+      const kind = Math.random() < 0.35 ? "current" : "coral";
+      this.obstacles.push({ x: this.canvas.width + 60, gapY, gap, w: kind === "current" ? 86 : 74, kind, passed: false });
+      this.nextObstacleIn = 210 + Math.random() * 130;
     }
+
+    const currentStrength = Math.sin(this.time * 1.7) * 80;
+    for (const obs of this.obstacles) {
+      obs.x -= BASE_FORWARD_SPEED * dt;
+      if (obs.kind === "current") {
+        const dist = Math.abs(obs.x - this.fish.x);
+        if (dist < 120) {
+          this.fish.vy += (currentStrength * (1 - size01)) * dt;
+        }
+      }
+      if (!obs.passed && obs.x + obs.w < this.fish.x) obs.passed = true;
+    }
+    this.obstacles = this.obstacles.filter((o) => o.x + o.w > -40);
   }
 
-  flash() {
-    this.flashEl.classList.remove("hidden");
-    this.flashEl.classList.add("visible");
-    clearTimeout(this.flashTimeout);
-    this.flashTimeout = setTimeout(() => {
-      this.flashEl.classList.remove("visible");
-      this.flashEl.classList.add("hidden");
-    }, 120);
-  }
-
-  handleReward() {
-    if (this.state !== "playing" || this.rewardUsed) return;
-    this.rewardBtn.disabled = true;
-    this.ya.showRewarded(() => {
-      this.remainingTime += 10;
-      this.rewardUsed = true;
-      this.updateScoreTime();
-      this.updateRewardState();
-    });
-  }
-
-  updateRewardState() {
-    this.rewardBtn.disabled = this.rewardUsed || this.state !== "playing";
-    this.rewardBtn.textContent = this.rewardUsed ? "Использовано" : "+10 сек";
-  }
-
-  updateScoreTime() {
-    this.scoreDisplay.textContent = this.score;
-    this.timeDisplay.textContent = this.remainingTime.toFixed(1);
-  }
-
-  loop(timestamp) {
-    const delta = this.lastTimestamp ? (timestamp - this.lastTimestamp) / 1000 : 0;
-    this.lastTimestamp = timestamp;
-
-    if (this.state === "playing" && !this.paused) {
-      this.remainingTime = Math.max(0, this.remainingTime - delta);
-      if (this.remainingTime <= 0) {
+  checkCollision(r) {
+    for (const obs of this.obstacles) {
+      const insideX = this.fish.x + r > obs.x && this.fish.x - r < obs.x + obs.w;
+      if (!insideX) continue;
+      const gapTop = obs.gapY - obs.gap * 0.5;
+      const gapBottom = obs.gapY + obs.gap * 0.5;
+      if (this.fish.y - r < gapTop || this.fish.y + r > gapBottom) {
         this.endGame();
-      }
-      this.updateScoreTime();
-      this.targetPulseTime += delta;
-      if (this.hitPulse > 0) {
-        this.hitPulse = Math.max(0, this.hitPulse - delta * 3);
+        return;
       }
     }
-
-    this.draw();
-    requestAnimationFrame((time) => this.loop(time));
   }
 
   draw() {
     const ctx = this.ctx;
-    const width = this.canvas.width;
-    const height = this.canvas.height;
-    ctx.clearRect(0, 0, width, height);
-    if (this.state === "playing" || this.state === "result") {
-      const pulse = 1 + Math.sin(this.targetPulseTime * 4) * 0.03 + this.hitPulse * 0.12;
-      const radius = this.circle.radius * pulse;
-      ctx.save();
-      ctx.translate(this.circle.x, this.circle.y);
-      const gradient = ctx.createRadialGradient(0, 0, radius * 0.2, 0, 0, radius);
-      gradient.addColorStop(0, "rgba(72, 209, 255, 0.8)");
-      gradient.addColorStop(1, "rgba(43, 140, 255, 0.2)");
-      ctx.fillStyle = gradient;
-      ctx.shadowColor = "rgba(72, 209, 255, 0.8)";
-      ctx.shadowBlur = 20;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(72, 209, 255, 0.9)";
-      ctx.stroke();
-      ctx.restore();
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, "#06152a");
+    bg.addColorStop(1, "#02070f");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    for (const obs of this.obstacles) {
+      const gapTop = obs.gapY - obs.gap * 0.5;
+      const gapBottom = obs.gapY + obs.gap * 0.5;
+      ctx.fillStyle = obs.kind === "current" ? "rgba(92, 198, 255, 0.4)" : "#ff5578";
+      ctx.fillRect(obs.x, 0, obs.w, gapTop);
+      ctx.fillRect(obs.x, gapBottom, obs.w, h - gapBottom);
     }
+
+    const r = this.fish.baseRadius * (0.7 + this.fish.scale * 1.2);
+    ctx.save();
+    ctx.translate(this.fish.x, this.fish.y);
+    const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.4, r * 0.2, 0, 0, r);
+    grad.addColorStop(0, "#ffe08a");
+    grad.addColorStop(1, "#ffbf47");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1b1b1b";
+    ctx.beginPath();
+    ctx.arc(r * 0.28, -r * 0.25, Math.max(3, r * 0.1), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
-  async showLeaderboard() {
+  loop(t) {
+    const dt = Math.min(0.033, ((this.lastTime || t) - t) * -0.001);
+    this.lastTime = t;
+    if (this.state === "playing") this.update(dt);
+    this.draw();
+    requestAnimationFrame((x) => this.loop(x));
+  }
+
+  showLeaderboard() {
     this.leaderboardScreen.classList.remove("hidden");
-    this.leaderboardStatus.textContent = "Загрузка...";
+    this.leaderboardStatus.textContent = "Локальный режим: лидерборд отключен в этом концепте.";
     this.leaderboardList.innerHTML = "";
-    const entries = await this.ya.fetchLeaderboard();
-    if (!entries.length) {
-      this.leaderboardStatus.textContent = "Нет данных или требуется авторизация.";
-      return;
-    }
-    this.leaderboardStatus.textContent = "";
-      entries.forEach((entry, index) => {
-        const li = document.createElement("li");
-        const position = entry.rank || index + 1;
-        const playerName = entry.player && entry.player.publicName ? entry.player.publicName : "Гость";
-        li.textContent = `#${position} ${playerName}`;
-        const span = document.createElement("span");
-        span.textContent = entry.score;
-        li.appendChild(span);
-        if (
-          entry.player &&
-          this.ya.player &&
-          typeof this.ya.player.getUniqueID === "function" &&
-          entry.player.uniqueID === this.ya.player.getUniqueID()
-        ) {
-          li.classList.add("is-me");
-        }
-        this.leaderboardList.appendChild(li);
-      });
   }
 
   hideLeaderboard() {
     this.leaderboardScreen.classList.add("hidden");
   }
-
-  updateAuthState() {
-    if (this.ya.isAuthorized) {
-      this.loginBtn.textContent = "Авторизован";
-      this.loginBtn.disabled = true;
-    }
-  }
 }
 
-window.addEventListener("load", () => {
-  const game = new DotRushGame();
-  window.dotRushGame = game;
-});
+window.addEventListener("load", () => new PufferGame());
